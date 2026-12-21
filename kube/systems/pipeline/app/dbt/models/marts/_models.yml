@@ -1,0 +1,274 @@
+version: 2
+
+models:
+  - name: import_status
+    columns:
+      - name: source
+        data_tests: [not_null, unique]
+
+  - name: dossier
+    description: >
+      Un dossier législatif, AN et Sénat réunis. dossier_id = uid AN (DLR…) si le dossier
+      existe à l'AN, sinon le signet Sénat. lien_an_senat dit qui confirme la correspondance
+      (an, senat, ou an+senat).
+    columns:
+      - name: dossier_id
+        data_tests: [not_null, unique]
+      - name: dossier_an_uid
+        data_tests: [unique]
+      - name: senat_signet
+        data_tests: [unique]
+      - name: statut
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [promulgué, adopté, rejeté, caduc, retiré, fusionné, en cours, non législatif, inconnu]
+      - name: nature
+        description: >
+          loi (navette entre les chambres, puis promulgation), résolution (avis ou décision
+          d'une seule assemblée : ni navette ni promulgation) ou autre (contrôle : rapports,
+          missions, motions de censure…).
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [loi, résolution, autre]
+      - name: initiative
+        description: gouvernement (projet de loi) ou parlementaire (proposition) ; null sinon.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [gouvernement, parlementaire]
+      - name: assemblee_depot
+        description: Première assemblée saisie (celle du dépôt du texte).
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [AN, Sénat]
+      - name: jorftext_id
+        data_tests:
+          - unique
+          - relationships:
+              arguments: {to: ref('loi'), field: jorftext_id}
+
+  - name: loi
+    description: Lois publiées au JO, reliées à leur dossier, leur version LEGI et leur DOLE.
+    columns:
+      - name: jorftext_id
+        data_tests: [not_null, unique]
+      - name: dossier_id
+        data_tests:
+          - unique
+          - relationships:
+              arguments: {to: ref('dossier'), field: dossier_id}
+
+  - name: etape
+    columns:
+      - name: etape_id
+        data_tests: [not_null, unique]
+      - name: dossier_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dossier'), field: dossier_id}
+
+  - name: acte
+    description: >
+      Actes datés de la navette (vue de l'AN) sous leur étape de marts.etape : dépôt, renvoi
+      en commission, nomination des rapporteurs, rapport, procédure accélérée, séance,
+      décision. texte_numero = n° du document cité (rapport, texte adopté).
+    columns:
+      - name: acte_id
+        data_tests: [not_null, unique]
+      - name: dossier_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dossier'), field: dossier_id}
+      - name: etape_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('etape'), field: etape_id}
+
+  - name: intervenant
+    description: >
+      Auteurs, cosignataires et rapporteurs de chaque dossier (Dosleg, sinon dossier AN).
+      assemblee = assemblée du dépôt (auteurs) ou du rapport (rapporteurs) ; qualite =
+      sénateur, député, ministre, membre du Gouvernement…
+    columns:
+      - name: dossier_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dossier'), field: dossier_id}
+      - name: role
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [auteur, cosignataire, rapporteur, rapporteur pour avis]
+      - name: nom
+        data_tests: [not_null]
+
+  - name: amendement
+    description: >
+      Amendements AN et Sénat. dossier_id est vide quand le texte amendé n'est pas rattaché
+      à un dossier dans la source. ordre = numéro d'ordre (tri naturel), parent_id = amendement
+      sous-amendé (AN), dispositif / expose = HTML publié par la source.
+    columns:
+      - name: amendement_id
+        data_tests: [not_null, unique]
+      - name: dossier_id
+        data_tests:
+          - relationships:
+              arguments: {to: ref('dossier'), field: dossier_id}
+      - name: assemblee
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [AN, Sénat]
+      - name: texte_cle
+        description: >
+          Page du texte amendé (uid AN, ou clé Sénat pjl20-551), clé de marts.alinea.
+      - name: alinea
+        description: Alinéa visé (Ameli amd.alinea, sinon premier « alinéa N » du dispositif).
+
+  - name: amendement_annee
+    description: >
+      Amendements déposés par année et par assemblée (n, dont adoptés), pré-agrégés pour la
+      page d'accueil. Somme de n = amendements datés de marts.amendement.
+    columns:
+      - name: annee
+        data_tests: [not_null]
+      - name: assemblee
+        data_tests: [not_null]
+
+  - name: alinea
+    description: >
+      Alinéas des articles des textes amendés, tels que publiés sur www.assemblee-nationale.fr
+      et www.senat.fr. article = libellé harmonisé (division_lisible), comme
+      amendement.division ; alinea = pastille du Sénat, sinon rang dans l'article. Unicité
+      (assemblee, texte_cle, article, alinea) garantie par l'index unique du modèle.
+    columns:
+      - name: assemblee
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [AN, Sénat]
+      - name: texte_cle
+        data_tests: [not_null]
+      - name: article
+        data_tests: [not_null]
+      - name: alinea
+        data_tests: [not_null]
+      - name: texte
+        data_tests: [not_null]
+
+  - name: scrutin
+    description: >
+      Scrutins publics de séance, AN (14e législature →) et Sénat (session 2006 →). Un vote à
+      main levée n'a pas de scrutin, et les commissions ne publient aucun vote nominatif.
+      scrutin_id = an:<uid> ou senat:<session>-<numéro>.
+    columns:
+      - name: scrutin_id
+        data_tests: [not_null, unique]
+      - name: assemblee
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [AN, Sénat]
+      - name: sort
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [adopté, rejeté]
+      - name: objet_type
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [amendement, ensemble, article, motion, autre]
+      - name: dossier_id
+        data_tests:
+          - relationships:
+              arguments: {to: ref('dossier'), field: dossier_id}
+
+  - name: vote
+    description: Position de chaque élu à chaque scrutin public (elu_id = an:PA… ou senat:<matricule>).
+    columns:
+      - name: scrutin_id
+        data_tests:
+          - not_null
+          # Les scrutins absents de Dosleg scr mais présents dans votsen sont recréés
+          # (stg_senat__scrutins) : chaque vote a son scrutin.
+          - relationships:
+              arguments: {to: ref('scrutin'), field: scrutin_id}
+      - name: elu_id
+        data_tests: [not_null]
+      - name: position
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [pour, contre, abstention, non-votant, non-votant volontaire]
+              config: {severity: warn}
+
+  - name: scrutin_groupe
+    description: Effectif et position majoritaire de chaque groupe à chaque scrutin public.
+    columns:
+      - name: scrutin_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('scrutin'), field: scrutin_id}
+              config: {severity: warn}
+
+  - name: scrutin_amendement
+    columns:
+      - name: scrutin_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('scrutin'), field: scrutin_id}
+      - name: amendement_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('amendement'), field: amendement_id}
+      - name: indice
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [source, dossier, date]
+
+  - name: texte_version
+    description: >
+      Versions officielles du texte d'un dossier de loi (déposé, transmis, commission, adopté,
+      promulgué), dans l'ordre de la navette : les « tags » du git de la loi. parent_version_id
+      = version précédente du dossier. texte_cle = clé des amendements et des pages archivées
+      (uid AN, signet Sénat, JORFTEXT) ; archive = texte découpé dans marts.alinea.
+    columns:
+      - name: version_id
+        data_tests: [not_null, unique]
+      - name: dossier_id
+        data_tests:
+          - not_null
+          - relationships:
+              arguments: {to: ref('dossier'), field: dossier_id}
+      - name: parent_version_id
+        data_tests:
+          - relationships:
+              arguments: {to: ref('texte_version'), field: version_id}
+      - name: assemblee
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [AN, Sénat, JO]
+      - name: nature
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [déposé, transmis, commission, adopté, promulgué]
+      - name: texte_cle
+        description: Vide pour un texte du Sénat sans signet Dosleg retrouvé.

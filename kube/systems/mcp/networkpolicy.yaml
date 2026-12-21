@@ -1,0 +1,73 @@
+# Isolation réseau du serveur MCP — CiliumNetworkPolicy (default-deny + allowlist).
+# Entrée : le Pomerium des connecteurs Claude (repo talos, ns mcp-auth : sa CNP de sortie vise ce
+# pod), l'agent de la home du portfolio (ns portfolio : sa CNP de sortie, dans
+# mathis-lab/fuel-watch systems/agent/networkpolicy.yaml, vise ce pod), la devbox (ns dev) et les
+# sondes du kubelet.
+# Sortie : DNS et l'API du ns (8000). Ni la base, ni internet, ni l'API server.
+#
+# `host` sur le port MCP (sondes HTTP) : les outils ne lisent que l'API, déjà ouverte à `host`,
+# en lecture seule sur des données publiques ; rien de plus n'est exposé.
+#
+# Diagnostic : kubectl -n kube-system exec ds/cilium -- hubble observe --namespace legidata --verdict DROPPED --last 50
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: legidata-mcp
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: legidata-mcp
+  ingress:
+    # Pomerium partagé des connecteurs Claude (talos, kube/mcp-auth) : OAuth Google en amont.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: mcp-auth
+            app.kubernetes.io/name: pomerium
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
+    # Agent de la home du portfolio (repo mathis-lab/fuel-watch, systems/agent/).
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: portfolio
+            app.kubernetes.io/name: agent
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
+    # Devbox (ns dev, repo talos) : tester le serveur en direct.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: dev
+            k8s:app: devbox
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
+    - fromEntities:
+        - host
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+    # API legidata (api/networkpolicy.yaml autorise l'entrée correspondante). Port du conteneur :
+    # Cilium filtre après la traduction du Service.
+    - toEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: legidata-api
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP

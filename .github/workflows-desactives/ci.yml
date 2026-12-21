@@ -1,0 +1,164 @@
+# CI/CD legidata.
+#
+#   python  : ruff, mypy, pytest et dbt build sur un service Postgres 18
+#   images  : ghcr.io/mathis-lab/legidata-{api,pipeline,mcp}:latest | :sha-<commit> (push sur main)
+#   diff    : PR → `kubectl diff -k kube` contre le cluster (lecture seule, via le tailnet)
+#   deploy  : main → `kubectl apply -k kube` avec les images sha-<commit>. Le merge de la PR
+#             (après lecture de son `kubectl diff`) vaut validation (règle n°1 du repo talos).
+#             dbt n'y tourne pas : le CronJob legidata-dbt-modeles reconstruit les marts dans
+#             le cluster au plus 10 min après un déploiement qui change app/dbt/, et la
+#             nouvelle API attend ce build (initContainer) : la CI n'attend pas son rollout.
+#
+# Accès cluster : .github/actions/tailnet-kubectl (identité fédérée Tailscale, tag:ci,
+# droits bornés au ns legidata). Mise en place : kube/README.md § CI.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Une PR annule son run précédent ; main ne s'annule jamais (un deploy ne s'interrompt pas).
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18.4
+        env:
+          POSTGRES_USER: legidata
+          POSTGRES_PASSWORD: legidata
+          POSTGRES_DB: legidata
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U legidata"
+          --health-interval 5s --health-retries 10
+    env:
+      LEGIDATA_DATABASE_URL: postgresql://legidata:legidata@localhost:5432/legidata
+      DBT_DIR: kube/systems/pipeline/app/dbt
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: uv
+        run: pipx install uv==0.11.32
+      - run: uv sync --frozen --all-packages
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy
+      - run: uv run legidata db-init
+      # tables raw_* minimales (une vraie loi de bout en bout) pour que dbt build ait de quoi lier
+      - run: psql "$LEGIDATA_DATABASE_URL" -v ON_ERROR_STOP=1 -f "$DBT_DIR/ci/raw_fixture.sql"
+      - run: uv run dbt build --project-dir "$DBT_DIR" --profiles-dir "$DBT_DIR"
+      - run: uv run pytest
+
+  images:
+    needs: python
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        image: [api, pipeline, mcp]
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - uses: docker/setup-buildx-action@v4.4.1
+
+      - uses: docker/login-action@v4.6.0
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/legidata-${{ matrix.image }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=sha-,format=short
+
+      - uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          file: kube/systems/${{ matrix.image }}/app/Dockerfile
+          platforms: linux/amd64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+
+  # Aperçu de ce qu'un merge changerait dans le cluster (server-side dry-run, rien n'est écrit).
+  diff:
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # Tant que l'identité fédérée Tailscale n'est pas configurée (kube/README.md § CI),
+      # le diff est sauté avec un avertissement plutôt que de mettre la PR en échec.
+      - id: ts
+        name: accès tailnet configuré ?
+        env:
+          TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+        run: |
+          if [ -n "$TS_OAUTH_CLIENT_ID" ]; then echo "ready=true" >> "$GITHUB_OUTPUT"
+          else echo "::warning::secrets TS_OAUTH_CLIENT_ID / TS_AUDIENCE absents : kubectl diff sauté"; fi
+      - uses: actions/checkout@v7.0.1
+        if: steps.ts.outputs.ready == 'true'
+      - uses: ./.github/actions/tailnet-kubectl
+        if: steps.ts.outputs.ready == 'true'
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+      - name: kubectl diff
+        if: steps.ts.outputs.ready == 'true'
+        run: |
+          set +e
+          kubectl diff -k kube | tee "$RUNNER_TEMP/diff.txt"
+          rc=${PIPESTATUS[0]}
+          { echo '### `kubectl diff -k kube`'; echo '```diff'; cat "$RUNNER_TEMP/diff.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # 0 = aucun écart, 1 = écarts (normal sur une PR), >1 = erreur
+          [ "$rc" -le 1 ]
+
+  deploy:
+    needs: images
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: ./.github/actions/tailnet-kubectl
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+      # Images du commit déployé (même tag que le job images : sha-<7 caractères>)
+      - name: tag des images
+        run: |
+          sed -i "s/newTag: latest/newTag: sha-${GITHUB_SHA::7}/" kube/kustomization.yaml
+          grep -n newTag kube/kustomization.yaml
+      - name: kubectl diff
+        run: kubectl diff -k kube || [ $? -eq 1 ]
+      - name: kubectl apply
+        run: kubectl apply -k kube
+      - name: vérifier
+        run: |
+          kubectl wait cluster.postgresql.cnpg.io/legidata-pg --for=condition=Ready --timeout=10m
+          kubectl rollout status deploy/legidata-mcp --timeout=5m
+          kubectl rollout status deploy/legidata-mcp-sql --timeout=5m

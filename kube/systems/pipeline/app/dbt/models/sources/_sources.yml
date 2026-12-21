@@ -1,0 +1,80 @@
+version: 2
+
+# Schémas raw_* : écrits tels que publiés par `legidata ingest` (jamais par dbt).
+sources:
+  - name: meta
+    schema: meta
+    tables:
+      - name: import_run
+        description: Journal des chargements écrit par `legidata ingest`.
+
+  - name: raw_an
+    schema: raw_an
+    description: Open data de l'Assemblée nationale, un objet XML par ligne.
+    tables:
+      - name: document
+        description: >
+          Objets AN (dossierParlementaire, document, amendement, scrutin, acteur…). Un même
+          objet peut figurer dans plusieurs jeux (législatures) : dédoublonner sur uid.
+
+  - name: raw_senat
+    schema: raw_senat
+    description: Bases Dosleg (dossiers législatifs) et Ameli (amendements) du Sénat.
+    tables:
+      - name: dosleg_loi
+      - name: dosleg_typloi
+      - name: dosleg_etaloi
+      - name: dosleg_lecture
+      - name: dosleg_lecass
+      - name: dosleg_typlec
+      - name: dosleg_date_seance
+        description: Séances de chaque passage ; lecidt y vaut lecass.lecassidt.
+      - name: dosleg_scr
+        description: Scrutins publics (session, numéro, intitulé, décompte).
+      - name: dosleg_votsen
+        description: Vote de chaque sénateur à chaque scrutin public.
+      - name: dosleg_amescr
+        description: Numéros des amendements mis aux voix par chaque scrutin.
+      - name: dosleg_posvot
+      - name: dosleg_stavot
+      - name: dosleg_titsen
+      - name: dosleg_texte
+        description: Documents de chaque passage (oritxtcod 1 / 4 = texte déposé au Sénat / à l'AN).
+      - name: dosleg_rap
+      - name: dosleg_lecassrap
+      - name: dosleg_ecr
+        description: Écrivains d'un texte (typedoc T) ou d'un rapport (R) ; signataire o / n.
+      - name: dosleg_auteur
+      - name: dosleg_qua
+      - name: dosleg_typaut
+      - name: ameli_amd
+      - name: ameli_txt_ameli
+      - name: ameli_sor
+      - name: ameli_irr
+        description: Motifs d'irrecevabilité (art. 40, 45, LOLF…), par amd.irrid.
+      - name: ameli_ses
+      - name: ameli_sub
+      - name: ameli_amdsen
+      - name: ameli_grppol_ameli
+      - name: ameli_sen_ameli
+      - name: ameli_avicom
+      - name: ameli_avigvt
+      - name: ameli_ent
+        description: Entités auteurs (amd.nomentid) ; typ B Gouvernement, C commission, E sénateur, G groupe.
+      - name: ameli_com_ameli
+        description: Commissions (entid), libellé long dans lil.
+
+  - name: raw_dila
+    schema: raw_dila
+    description: Fonds DILA LEGI, JORF et DOLE, un fichier XML par ligne (xml en texte).
+    tables:
+      - name: document
+
+  - name: raw_textes
+    schema: raw_textes
+    description: >
+      Pages des textes amendés (www.assemblee-nationale.fr, www.senat.fr), découpées en blocs
+      dans l'ordre de lecture par `legidata ingest textes-an textes-senat`.
+    tables:
+      - name: page
+      - name: bloc

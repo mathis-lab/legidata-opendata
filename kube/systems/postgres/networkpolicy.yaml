@@ -1,0 +1,98 @@
+# Isolation réseau de Postgres — CiliumNetworkPolicy (default-deny + allowlist).
+# Entrée : pods du projet (API, pipeline, serveur MCP SQL) et devbox de talos (ns dev) sur 5432, opérateur CNPG (5432, 8000), Prometheus
+# (9187), sondes du kubelet (8000), les autres instances (réplication, multi-node).
+# Sortie : DNS, kube-apiserver (l'instance manager pilote le pod via l'API), autres instances.
+# Le pod d'init (job initdb) porte le même label cnpg.io/cluster : même politique.
+#
+# Diagnostic : kubectl -n kube-system exec ds/cilium -- hubble observe --namespace legidata --verdict DROPPED --last 50
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: legidata-pg
+spec:
+  endpointSelector:
+    matchLabels:
+      cnpg.io/cluster: legidata-pg
+  ingress:
+    # API et pipeline (et toute app du projet) → Postgres
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/part-of: legidata
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+    # Devbox (ns dev, repo talos) : exploration des tables et dbt à la main. La sortie
+    # correspondante est dans kube/systems/devbox/networkpolicy.yaml de talos.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: dev
+            k8s:app: devbox
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+    # Opérateur CloudNativePG : statut des instances (8000) et connexions d'administration
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: cnpg-system
+            app.kubernetes.io/name: cloudnative-pg
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+            - port: "8000"
+              protocol: TCP
+    # Prometheus (kps)
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: monitoring
+            app.kubernetes.io/name: prometheus
+      toPorts:
+        - ports:
+            - port: "9187"
+              protocol: TCP
+    # Sondes du kubelet (startup / liveness / readiness sur 8000)
+    - fromEntities:
+        - host
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
+    # Entre instances (réplication) — utile une fois instances > 1
+    - fromEndpoints:
+        - matchLabels:
+            cnpg.io/cluster: legidata-pg
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+            - port: "8000"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+    # API server seulement, port 6443 (cf. kube/systems/status/networkpolicy.yaml de talos)
+    - toEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+            - port: "6443"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            cnpg.io/cluster: legidata-pg
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP
+            - port: "8000"
+              protocol: TCP

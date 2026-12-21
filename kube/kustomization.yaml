@@ -1,0 +1,45 @@
+# Tout ce que la CI déploie dans le ns legidata (kube/bootstrap/ est appliqué à part, par un admin).
+#
+#   kubectl diff -k kube      # aperçu
+#   kubectl apply -k kube     # déploiement
+#
+# Images : `latest` ici ; le workflow deploy.yml remplace le tag par sha-<commit> avant
+# d'appliquer, pour que le cluster tourne exactement sur le commit déployé.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: legidata
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: legidata
+    includeSelectors: false
+    includeTemplates: true # pods compris : la CNP de Postgres laisse entrer part-of=legidata
+resources:
+  - systems/postgres/cluster.yaml
+  - systems/postgres/podmonitor.yaml
+  - systems/postgres/networkpolicy.yaml
+  - systems/pipeline/archive-pvc.yaml
+  - systems/pipeline/archive-cronjobs.yaml
+  - systems/pipeline/archive-networkpolicy.yaml
+  - systems/pipeline/archive-alerts.yaml
+  - systems/pipeline/ingest-cronjobs.yaml
+  - systems/pipeline/ingest-networkpolicy.yaml
+  - systems/pipeline/dbt-cronjob.yaml
+  - systems/api/api.yaml
+  - systems/api/ingress.yaml
+  - systems/api/networkpolicy.yaml
+  - systems/mcp/mcp.yaml
+  - systems/mcp/networkpolicy.yaml
+  - systems/mcp-sql/mcp-sql.yaml
+  - systems/mcp-sql/networkpolicy.yaml
+configMapGenerator:
+  # Outils du serveur MCP SQL ; le suffixe de hash fait tourner le pod à chaque changement.
+  - name: legidata-mcp-sql
+    files:
+      - tools.yaml=systems/mcp-sql/tools.yaml
+images:
+  - name: ghcr.io/mathis-lab/legidata-api
+    newTag: latest
+  - name: ghcr.io/mathis-lab/legidata-pipeline
+    newTag: latest
+  - name: ghcr.io/mathis-lab/legidata-mcp
+    newTag: latest

@@ -1,0 +1,20 @@
+# Postgres local pour le dev et les tests (même majeure que le cluster : CloudNativePG, PG 18).
+#   docker compose up -d && export LEGIDATA_DATABASE_URL=postgresql://legidata:legidata@localhost:5432/legidata
+services:
+  postgres:
+    image: postgres:18.4
+    environment:
+      POSTGRES_USER: legidata
+      POSTGRES_PASSWORD: legidata
+      POSTGRES_DB: legidata
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "legidata"]
+      interval: 5s
+      retries: 10
+
+volumes:
+  pgdata:

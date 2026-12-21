@@ -1,0 +1,67 @@
+# Base legidata — Cluster CloudNativePG (opérateur : repo talos, kube/cloudnative-pg/).
+#
+# L'opérateur crée :
+#   - le pod legidata-pg-1 et son PVC Longhorn ;
+#   - les Services legidata-pg-rw (primaire), -ro (réplicas), -r (toutes instances) ;
+#   - le Secret legidata-pg-app (rôle propriétaire `legidata` : user, password, uri) → pipeline ;
+#   - le rôle `legidata_api` (lecture seule sur marts) depuis le Secret legidata-pg-api,
+#     créé à la main (kube/systems/postgres/README.md) → API ;
+#   - le rôle `legidata_sql` (lecture seule sur toute la base) depuis le Secret legidata-pg-sql,
+#     créé à la main (kube/README.md) → serveur MCP SQL (kube/systems/mcp-sql).
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: legidata-pg
+spec:
+  instances: 1 # → 3 une fois multi-node (anti-affinité « preferred » par défaut → passer à required)
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.4-standard-trixie
+  priorityClassName: systems-important
+  # Une seule instance : le PDB de l'opérateur (minAvailable 1) bloquerait tout drain du node.
+  # À réactiver avec instances: 3.
+  enablePDB: false
+
+  storage:
+    storageClass: longhorn
+    size: 70Gi # extensible à chaud (Longhorn), jamais réductible ; aligné sur le cluster (70Gi) le 21/12
+
+  resources:
+    requests:
+      cpu: 250m
+      memory: 1Gi
+    limits:
+      memory: 4Gi
+
+  postgresql:
+    parameters:
+      shared_buffers: 1GB
+      effective_cache_size: 3GB
+      work_mem: 32MB
+      maintenance_work_mem: 512MB
+      # Chargements massifs (dumps DILA / Sénat / AN) : moins de checkpoints forcés
+      max_wal_size: 8GB
+
+  bootstrap:
+    initdb:
+      database: legidata
+      owner: legidata
+
+  managed:
+    roles:
+      - name: legidata_api
+        ensure: present
+        login: true
+        connectionLimit: 20
+        passwordSecret:
+          name: legidata-pg-api
+      # Serveur MCP SQL (../mcp-sql) : lecture de toutes les tables, présentes et futures, de tous
+      # les schémas (pg_read_all_data) et des vues de statistiques complètes, requêtes des autres
+      # rôles comprises (pg_read_all_stats). Aucun droit d'écriture, ni propriétaire de rien.
+      - name: legidata_sql
+        ensure: present
+        login: true
+        connectionLimit: 5
+        inRoles:
+          - pg_read_all_data
+          - pg_read_all_stats
+        passwordSecret:
+          name: legidata-pg-sql

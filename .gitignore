@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+dist/
+node_modules/
+**/dbt/target/
+**/dbt/logs/
+**/dbt/dbt_packages/
+.user.yml
+.env
+# Archive brute locale (dumps, deltas) : jamais dans git
+archive/
+kube/systems/api/app/src/legidata_api/static/

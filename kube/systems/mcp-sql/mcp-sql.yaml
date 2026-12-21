@@ -1,0 +1,112 @@
+# Serveur MCP SQL de legidata : MCP Toolbox for Databases (Google, googleapis/mcp-toolbox), image
+# officielle, outils de ./tools.yaml. Requêtes SQL en LECTURE SEULE sur toute la base (brut, staging,
+# marts), avec le rôle legidata_sql (../postgres/cluster.yaml). Streamable HTTP sur :8000/mcp.
+# Client : le Pomerium des connecteurs Claude (repo talos, kube/mcp-auth : route publique
+# https://mcp-legidata-sql.mathis-garcia.fr/mcp, OAuth Google), et la devbox pour tester.
+# Pas d'Ingress : rien sur le tailnet.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: legidata-mcp-sql
+  labels:
+    app.kubernetes.io/name: legidata-mcp-sql
+spec:
+  replicas: 1 # pas d'état côté serveur : passer à 2 une fois multi-node
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: legidata-mcp-sql
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: legidata-mcp-sql
+    spec:
+      # Outil de travail, pas un service du projet : cède la place à l'API et à Postgres.
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532 # nonroot de l'image distroless
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: toolbox
+          image: us-central1-docker.pkg.dev/database-toolbox/toolbox/toolbox:1.14.0
+          args:
+            - --config=/config/tools.yaml
+            - --address=0.0.0.0
+            - --port=8000
+            - --disable-reload # le ConfigMap a un suffixe de hash : un changement = un nouveau pod
+            - --disable-version-check # pas de sortie internet
+            - --logging-format=JSON
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: POSTGRES_HOST
+              value: legidata-pg-r
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: legidata-pg-sql
+                  key: username
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: legidata-pg-sql
+                  key: password
+          # /healthz ne touche pas la base.
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            # Une réponse est gardée entière en mémoire (toutes les lignes) : un SELECT sans LIMIT
+            # sur une table brute fait tomber le pod (OOM, redémarrage), pas la base.
+            limits:
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: config
+          configMap:
+            name: legidata-mcp-sql # généré par kube/kustomization.yaml depuis ./tools.yaml
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+# Port 8000 comme les autres serveurs MCP du cluster (routes Pomerium en :8000).
+apiVersion: v1
+kind: Service
+metadata:
+  name: legidata-mcp-sql
+  labels:
+    app.kubernetes.io/name: legidata-mcp-sql
+spec:
+  selector:
+    app.kubernetes.io/name: legidata-mcp-sql
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http

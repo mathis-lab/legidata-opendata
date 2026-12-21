@@ -1,0 +1,35 @@
+# Isolation réseau de l'ingestion et de dbt — CiliumNetworkPolicy (default-deny + allowlist).
+# Entrée : rien. Sortie : DNS et Postgres (5432). Ni internet, ni le kube-apiserver :
+# l'ingestion ne lit que l'archive (PVC).
+#
+# Diagnostic : kubectl -n kube-system exec ds/cilium -- hubble observe --namespace legidata --verdict DROPPED --last 50
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: legidata-ingest
+spec:
+  endpointSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [legidata-ingest, legidata-dbt]
+  ingress:
+    - {} # règle vide : aucune entrée autorisée (active le default-deny en entrée)
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            cnpg.io/cluster: legidata-pg
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP

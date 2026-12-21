@@ -1,0 +1,351 @@
+# Archivage brut des sources officielles : `legidata archive <source>…` chaque nuit, vers le
+# PVC legidata-archive (cf. app/src/legidata/archive.py). Un CronJob par éditeur, décalés
+# dans la nuit : le PVC est RWO, les pods doivent tourner sur le même node (mono-node
+# aujourd'hui ; en multi-node, passer à un seul CronJob qui enchaîne les trois éditeurs).
+#
+# Sortie réseau : les hôtes officiels seulement (archive-networkpolicy.yaml).
+# Lancer à la main : kubectl -n legidata create job --from=cronjob/legidata-archive-dila archive-dila-manuel
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: legidata-archive-dila
+  labels:
+    app.kubernetes.io/name: legidata-archive
+    app.kubernetes.io/component: dila
+spec:
+  # les deltas LEGI / JORF / DOLE sortent vers 21 h
+  schedule: "30 23 * * *"
+  timeZone: Europe/Paris
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2 # un fichier déjà archivé n'est pas retéléchargé : relancer ne coûte rien
+      ttlSecondsAfterFinished: 259200 # 3 j : purge aussi les Jobs « manuel » (create job --from)
+      activeDeadlineSeconds: 21600 # 1er passage : dumps globaux + ~4 Go de deltas
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: legidata-archive
+            app.kubernetes.io/component: dila
+        spec:
+          restartPolicy: Never
+          imagePullSecrets:
+            - name: ghcr-pull
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: archive
+              image: ghcr.io/mathis-lab/legidata-pipeline # tag posé par kube/kustomization.yaml
+              args: [legidata, archive, dila-dole, dila-legi, dila-jorf]
+              env:
+                - name: LEGIDATA_ARCHIVE_DIR
+                  value: /archive
+              volumeMounts:
+                - name: archive
+                  mountPath: /archive
+                - name: tmp
+                  mountPath: /tmp
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  memory: 512Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+          volumes:
+            - name: archive
+              persistentVolumeClaim:
+                claimName: legidata-archive
+            - name: tmp
+              emptyDir: {}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: legidata-archive-senat
+  labels:
+    app.kubernetes.io/name: legidata-archive
+    app.kubernetes.io/component: senat
+spec:
+  # Dosleg et Ameli sont régénérés dans la nuit
+  schedule: "0 4 * * *"
+  timeZone: Europe/Paris
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2 # un fichier déjà archivé n'est pas retéléchargé : relancer ne coûte rien
+      ttlSecondsAfterFinished: 259200 # 3 j : purge aussi les Jobs « manuel » (create job --from)
+      activeDeadlineSeconds: 7200 # ~170 Mo par nuit
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: legidata-archive
+            app.kubernetes.io/component: senat
+        spec:
+          restartPolicy: Never
+          imagePullSecrets:
+            - name: ghcr-pull
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: archive
+              image: ghcr.io/mathis-lab/legidata-pipeline # tag posé par kube/kustomization.yaml
+              args: [legidata, archive, senat-dosleg, senat-ameli]
+              env:
+                - name: LEGIDATA_ARCHIVE_DIR
+                  value: /archive
+              volumeMounts:
+                - name: archive
+                  mountPath: /archive
+                - name: tmp
+                  mountPath: /tmp
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  memory: 512Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+          volumes:
+            - name: archive
+              persistentVolumeClaim:
+                claimName: legidata-archive
+            - name: tmp
+              emptyDir: {}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: legidata-archive-an
+  labels:
+    app.kubernetes.io/name: legidata-archive
+    app.kubernetes.io/component: an
+spec:
+  # la 17e législature est régénérée plusieurs fois par jour : une version par nuit suffit
+  schedule: "0 5 * * *"
+  timeZone: Europe/Paris
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2 # un fichier déjà archivé n'est pas retéléchargé : relancer ne coûte rien
+      ttlSecondsAfterFinished: 259200 # 3 j : purge aussi les Jobs « manuel » (create job --from)
+      activeDeadlineSeconds: 14400 # 1er passage : ~1,7 Go (14e à 17e législatures)
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: legidata-archive
+            app.kubernetes.io/component: an
+        spec:
+          restartPolicy: Never
+          imagePullSecrets:
+            - name: ghcr-pull
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: archive
+              image: ghcr.io/mathis-lab/legidata-pipeline # tag posé par kube/kustomization.yaml
+              args: [legidata, archive, an]
+              env:
+                - name: LEGIDATA_ARCHIVE_DIR
+                  value: /archive
+              volumeMounts:
+                - name: archive
+                  mountPath: /archive
+                - name: tmp
+                  mountPath: /tmp
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  memory: 512Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+          volumes:
+            - name: archive
+              persistentVolumeClaim:
+                claimName: legidata-archive
+            - name: tmp
+              emptyDir: {}
+---
+# Texte des projets et propositions de loi (sites www.assemblee-nationale.fr et www.senat.fr,
+# cf. app/src/legidata/textes.py) : textes amendés (archives AN et Ameli) puis toutes les
+# versions des textes de loi (dossiers AN, Dosleg), un document toutes les 5 s, 5 h au plus par
+# passage. Le rattrapage des versions non amendées (~28 000 pages, beaucoup d'anciennes en 404)
+# s'étale sur une dizaine de nuits ; ensuite, seuls les nouveaux textes sont téléchargés.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: legidata-archive-textes
+  labels:
+    app.kubernetes.io/name: legidata-archive
+    app.kubernetes.io/component: textes
+spec:
+  # après les archives Sénat (4 h) et AN (5 h) dont il lit la liste des textes
+  schedule: "0 6 * * *"
+  timeZone: Europe/Paris
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1 # un texte archivé n'est pas retéléchargé ; pas de rafale de relances
+      ttlSecondsAfterFinished: 259200 # 3 j : purge aussi les Jobs « manuel » (create job --from)
+      activeDeadlineSeconds: 21600 # budget de 5 h (--budget) + inventaire
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: legidata-archive
+            app.kubernetes.io/component: textes
+        spec:
+          restartPolicy: Never
+          imagePullSecrets:
+            - name: ghcr-pull
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: archive
+              image: ghcr.io/mathis-lab/legidata-pipeline # tag posé par kube/kustomization.yaml
+              args: [legidata, archive-textes, --budget, "18000"]
+              env:
+                - name: LEGIDATA_ARCHIVE_DIR
+                  value: /archive
+              volumeMounts:
+                - name: archive
+                  mountPath: /archive
+                - name: tmp
+                  mountPath: /tmp
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  memory: 1Gi # lecture en flux des zips d'amendements AN (14e : un seul gros XML)
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+          volumes:
+            - name: archive
+              persistentVolumeClaim:
+                claimName: legidata-archive
+            - name: tmp
+              emptyDir: {}
+---
+# Amendements AN des 15e et 16e législatures, un par un (zips tronqués sur le serveur de l'AN,
+# cf. app/src/legidata/unitaires.py) : listes quotidiennes de publication puis un amendement
+# par seconde, 50 min par passage, chaque heure. Un passage coupé (budget, Job tué, serveur
+# indisponible) reprend au suivant sans rien retélécharger : pas de relance à la main. Une
+# fois tout archivé (~600 000 amendements, une semaine environ), un passage ne fait plus que
+# relire l'archive et s'arrête. Bloqué plus de 36 h : alerte LegidataArchiveStale.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: legidata-archive-unitaires
+  labels:
+    app.kubernetes.io/name: legidata-archive
+    app.kubernetes.io/component: unitaires
+spec:
+  schedule: "10 * * * *"
+  timeZone: Europe/Paris
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 1800
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0 # le passage de l'heure suivante reprend ; pas de rafale de relances
+      ttlSecondsAfterFinished: 259200 # 3 j : purge aussi les Jobs « manuel » (create job --from)
+      activeDeadlineSeconds: 3480 # budget de 50 min (--budget) + inventaire ; tué avant le suivant
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: legidata-archive
+            app.kubernetes.io/component: unitaires
+        spec:
+          restartPolicy: Never
+          imagePullSecrets:
+            - name: ghcr-pull
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: archive
+              image: ghcr.io/mathis-lab/legidata-pipeline # tag posé par kube/kustomization.yaml
+              args: [legidata, archive-unitaires, --budget, "3000"]
+              env:
+                - name: LEGIDATA_ARCHIVE_DIR
+                  value: /archive
+              volumeMounts:
+                - name: archive
+                  mountPath: /archive
+                - name: tmp
+                  mountPath: /tmp
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 256Mi
+                limits:
+                  memory: 1Gi # inventaire : ~600 000 identifiants en mémoire
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+          volumes:
+            - name: archive
+              persistentVolumeClaim:
+                claimName: legidata-archive
+            - name: tmp
+              emptyDir: {}

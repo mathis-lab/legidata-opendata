@@ -1,0 +1,29 @@
+# Alertes de l'archivage et de l'ingestion. Un échec de Job est déjà couvert par KubeJobFailed
+# (règles par défaut de kube-prometheus-stack) et le remplissage du PVC par
+# KubePersistentVolumeFillingUp. Manque : un CronJob qui ne réussit plus sans échouer
+# (suspendu, jamais planifié, bloqué). Pour la DILA, chaque nuit ratée rapproche
+# du jour où un delta disparaît du serveur.
+# Découvert par Prometheus (ruleSelectorNilUsesHelmValues: false, repo talos).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: legidata-archive
+  labels:
+    release: kps
+spec:
+  groups:
+    - name: legidata-archive.rules
+      rules:
+        - alert: LegidataArchiveStale
+          expr: |
+            time() - kube_cronjob_status_last_successful_time{namespace="legidata", cronjob=~"legidata-(archive-.*|ingest-.*|dbt)"}
+              > 36 * 3600
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{ $labels.cronjob }} sans succès depuis plus de 36 h"
+            description: >-
+              Le CronJob {{ $labels.cronjob }} n'a pas réussi depuis
+              {{ $value | humanizeDuration }}. Les deltas DILA ne restent pas indéfiniment en
+              ligne : voir `kubectl -n legidata get jobs` et les logs du dernier Job.

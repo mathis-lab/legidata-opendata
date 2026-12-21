@@ -1,0 +1,61 @@
+# Isolation réseau du serveur MCP SQL — CiliumNetworkPolicy (default-deny + allowlist).
+# Entrée : le Pomerium des connecteurs Claude (repo talos, ns mcp-auth : sa CNP de sortie vise ce
+# pod), la devbox (ns dev) pour tester, les sondes du kubelet.
+# Sortie : DNS et Postgres (5432). Ni internet, ni l'API server. L'entrée côté Postgres est déjà
+# ouverte par ../postgres/networkpolicy.yaml (pods part-of=legidata).
+#
+# `host` sur le port MCP (sondes HTTP) : même choix que ../mcp/networkpolicy.yaml. Ici, le port
+# donne accès à la base en lecture : seul le node (kubelet, pods hostNetwork) en profite.
+#
+# Diagnostic : kubectl -n kube-system exec ds/cilium -- hubble observe --namespace legidata --verdict DROPPED --last 50
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: legidata-mcp-sql
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: legidata-mcp-sql
+  ingress:
+    # Pomerium partagé des connecteurs Claude (talos, kube/mcp-auth) : OAuth Google en amont.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: mcp-auth
+            app.kubernetes.io/name: pomerium
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
+    # Devbox (ns dev, repo talos) : tester le serveur en direct. Elle a déjà psql sur la base.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: dev
+            k8s:app: devbox
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
+    - fromEntities:
+        - host
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            cnpg.io/cluster: legidata-pg
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP

@@ -1,0 +1,57 @@
+# Droits du déploiement GitHub Actions, bornés au ns legidata.
+#
+# La CI rejoint le tailnet avec le tag tag:ci ; l'API server proxy de l'operator
+# Tailscale (k8s-operator-homelab) l'impersonne dans le groupe `legidata-deployers`
+# (grant tailscale.com/cap/kubernetes de kube/tailscale/acl-policy.jsonc, repo talos).
+# Ce groupe n'a que ce Role : pas de Secrets, pas de RBAC, rien hors du ns.
+#
+#   kubectl apply -f kube/bootstrap/rbac-deployer.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: legidata-deployer
+  namespace: legidata
+rules:
+  # Ressources décrites dans kube/ (kubectl apply / diff -k kube)
+  - apiGroups: [""]
+    resources: [services, configmaps, persistentvolumeclaims, serviceaccounts]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [batch]
+    resources: [cronjobs, jobs]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [cilium.io]
+    resources: [ciliumnetworkpolicies]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [monitoring.coreos.com]
+    resources: [podmonitors, prometheusrules]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [postgresql.cnpg.io]
+    resources: [clusters]
+    verbs: [get, list, watch, create, update, patch, delete]
+  # Suivi du déploiement (kubectl rollout status, diagnostic en cas d'échec)
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [pods, pods/log, events]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: legidata-deployers
+  namespace: legidata
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: legidata-deployer
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: legidata-deployers

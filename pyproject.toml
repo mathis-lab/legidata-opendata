@@ -1,0 +1,41 @@
+# Workspace uv : un paquet par app (kube/systems/<app>/app), un seul uv.lock.
+#   uv sync --all-packages     # venv de dev avec toutes les apps
+#   uv sync --package legidata-api   # une seule app (Dockerfiles)
+[tool.uv.workspace]
+members = ["kube/systems/pipeline/app", "kube/systems/api/app", "kube/systems/mcp/app"]
+
+[dependency-groups]
+dev = [
+    "httpx==0.28.1",
+    "mypy==2.4.0",
+    "pytest==9.1.1",
+    "ruff==0.17.2",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["legidata", "legidata_api", "legidata_mcp"]
+
+[tool.mypy]
+strict = true
+python_version = "3.13"
+packages = ["legidata", "legidata_api", "legidata_mcp"]
+mypy_path = "kube/systems/pipeline/app/src:kube/systems/api/app/src:kube/systems/mcp/app/src"
+
+[[tool.mypy.overrides]]
+module = ["lxml.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = [
+    "kube/systems/pipeline/app/tests",
+    "kube/systems/api/app/tests",
+    "kube/systems/mcp/app/tests",
+]
+addopts = "--import-mode=importlib"

@@ -1,0 +1,85 @@
+# Isolation réseau de l'API — CiliumNetworkPolicy (default-deny + allowlist).
+# Entrée : le proxy de l'Ingress Tailscale de CE ns, la devbox et le navigateur MCP de talos
+# (ns dev, mcp-browser), la home du portfolio (ns portfolio), le serveur MCP du ns + les sondes
+# du kubelet.
+# Sortie : DNS et Postgres (5432). Rien d'autre (ni internet, ni API server).
+#
+# Diagnostic : kubectl -n kube-system exec ds/cilium -- hubble observe --namespace legidata --verdict DROPPED --last 50
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: legidata-api
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: legidata-api
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: tailscale
+            k8s:tailscale.com/managed: "true"
+            k8s:tailscale.com/parent-resource-ns: legidata
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
+    # Devbox (ns dev, repo talos) : tester l'API en direct.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: dev
+            k8s:app: devbox
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
+    # Navigateur MCP (ns mcp-browser, repo talos) : Claude voit le front comme sur le tailnet.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: mcp-browser
+            app.kubernetes.io/name: playwright-mcp
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
+    # Home du portfolio (ns portfolio, repo mathis-lab/fuel-watch) : chiffres live de sa section
+    # Legidata, lus sur /api/stats et /api/imports. Sa CNP de sortie vise ce même port.
+    - fromEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: portfolio
+            app.kubernetes.io/name: home
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
+    # Serveur MCP legidata (../mcp) : ses outils appellent cette API.
+    - fromEndpoints:
+        - matchLabels:
+            app.kubernetes.io/name: legidata-mcp
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
+    - fromEntities:
+        - host
+      toPorts:
+        - ports:
+            - port: "8000"
+              protocol: TCP
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            k8s:io.kubernetes.pod.namespace: kube-system
+            k8s:k8s-app: kube-dns
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+    - toEndpoints:
+        - matchLabels:
+            cnpg.io/cluster: legidata-pg
+      toPorts:
+        - ports:
+            - port: "5432"
+              protocol: TCP

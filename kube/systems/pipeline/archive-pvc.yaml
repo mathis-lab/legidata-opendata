@@ -1,0 +1,14 @@
+# Archive brute : chaque fichier téléchargé (dumps et deltas DILA, dumps Sénat, zips AN)
+# y est gardé avant chargement. Les deltas DILA disparaissent du serveur au bout de ~10 mois :
+# ce volume est la seule copie, ne jamais le supprimer (cf. README).
+# ~10 Gi mesurés au 24/10 hors AN ; extensible à chaud.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: legidata-archive
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: longhorn
+  resources:
+    requests:
+      storage: 30Gi

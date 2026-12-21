@@ -1,0 +1,19 @@
+# Exposition TAILNET uniquement : https://legidata.tailnet-xxxx.ts.net (cert fourni par
+# l'operator Tailscale). Tag tag:k8s-systems = admins + users (ACL du repo talos).
+# Tuile « Legidata » sur la home : kube/homepage/homepage.yaml (repo talos).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: legidata
+  annotations:
+    tailscale.com/tags: "tag:k8s-systems"
+spec:
+  ingressClassName: tailscale
+  defaultBackend:
+    service:
+      name: legidata-api
+      port:
+        name: http
+  tls:
+    - hosts:
+        - legidata

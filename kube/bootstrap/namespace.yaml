@@ -1,0 +1,13 @@
+# Namespace legidata — appliqué UNE fois par un admin (le compte de déploiement de la CI
+# n'a de droits que DANS ce ns, il ne peut pas le créer). `restricted` : tous les pods
+# du projet (Postgres CNPG, API, CronJobs) tournent non root, sans capabilities.
+#
+#   kubectl apply -f kube/bootstrap/namespace.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: legidata
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted

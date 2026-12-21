@@ -1,0 +1,13 @@
+# Lu avec --profiles-dir dbt ; tout vient de l'environnement (Secret CNPG en cluster).
+legidata:
+  target: default
+  outputs:
+    default:
+      type: postgres
+      host: "{{ env_var('PGHOST', 'localhost') }}"
+      port: "{{ env_var('PGPORT', '5432') | as_number }}"
+      user: "{{ env_var('PGUSER', 'legidata') }}"
+      password: "{{ env_var('PGPASSWORD', 'legidata') }}"
+      dbname: "{{ env_var('PGDATABASE', 'legidata') }}"
+      schema: public
+      threads: 4

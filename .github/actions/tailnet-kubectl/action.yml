@@ -1,0 +1,43 @@
+# Rejoint le tailnet (nœud éphémère tag:ci) et pointe kubectl sur l'API server proxy de
+# l'operator Tailscale. Aucune clé kube : le proxy authentifie le nœud par son identité
+# tailnet et l'impersonne dans le groupe `legidata-deployers` (kube/bootstrap/rbac-deployer.yaml).
+# Côté Tailscale : identité fédérée GitHub (OIDC, sans secret longue durée) + tag:ci + grant,
+# cf. kube/README.md § CI.
+name: tailnet-kubectl
+description: Tailnet (tag:ci) + kubectl vers k8s-operator-homelab
+inputs:
+  oauth-client-id:
+    description: Client ID de l'identité fédérée Tailscale
+    required: true
+  audience:
+    description: Audience de l'identité fédérée Tailscale
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: tailscale/github-action@v4.3.0
+      with:
+        oauth-client-id: ${{ inputs.oauth-client-id }}
+        audience: ${{ inputs.audience }}
+        tags: tag:ci
+        version: 1.104.2
+        ping: k8s-operator-homelab.tailnet-xxxx.ts.net
+
+    # Même version que le cluster (v1.36.5), binaire vérifié.
+    - name: kubectl
+      shell: bash
+      run: |
+        curl -fsSLo "$RUNNER_TEMP/kubectl" https://dl.k8s.io/release/v1.36.5/bin/linux/amd64/kubectl
+        echo "33bc88a24c3b09cf55bfd59e6ca977881b61fc3f25ab65bc80c65b430248648e  $RUNNER_TEMP/kubectl" | sha256sum -c
+        sudo install -m 0755 "$RUNNER_TEMP/kubectl" /usr/local/bin/kubectl
+
+    # Équivalent de `tailscale configure kubeconfig k8s-operator-homelab` (qui demanderait
+    # sudo ici) : le jeton est ignoré, l'identité vient du tailnet.
+    - name: kubeconfig
+      shell: bash
+      run: |
+        kubectl config set-cluster homelab --server=https://k8s-operator-homelab.tailnet-xxxx.ts.net
+        kubectl config set-credentials tailscale-auth --token=unused
+        kubectl config set-context homelab --cluster=homelab --user=tailscale-auth --namespace=legidata
+        kubectl config use-context homelab
+        kubectl auth whoami

@@ -1,0 +1,87 @@
+# Config de MCP Toolbox for Databases (googleapis/mcp-toolbox, format v1 : un document YAML par
+# objet). Montée par le ConfigMap legidata-mcp-sql (configMapGenerator de kube/kustomization.yaml :
+# un changement ici fait tourner le pod).
+#
+# Sous-ensemble du prébuilt `postgres` de la 1.14.0 (internal/prebuiltconfigs/tools/postgres.yaml) :
+# lecture et exploration seulement. Écarté : get_query_plan (EXPLAIN par gabarit, execute_sql le fait
+# déjà), les outils de réplication, de verrous, d'extensions, de réglages.
+#
+# La lecture seule ne dépend PAS de cette liste : elle tient au rôle `legidata_sql`
+# (pg_read_all_data + pg_read_all_stats, rien d'autre ; cf. ../postgres/cluster.yaml) et à
+# default_transaction_read_only posé à la connexion. Une requête = une instruction (protocole
+# étendu de pgx) : pas de « SELECT 1; DELETE … ».
+kind: source
+name: legidata
+type: postgres
+host: ${POSTGRES_HOST}
+port: "5432"
+database: legidata
+user: ${POSTGRES_USER}
+password: ${POSTGRES_PASSWORD}
+connectTimeout: 5
+queryParams:
+  sslmode: require # TLS de CNPG, certificat non vérifié (comme l'API)
+  application_name: legidata-mcp-sql # visible dans pg_stat_activity
+  pool_max_conns: "3" # rôle limité à 5 connexions (cluster.yaml)
+  # Garde-fous de session. Ils peuvent être levés par un SET : ce sont des filets contre une
+  # requête trop lourde, pas la frontière de sécurité (le rôle l'est).
+  options: >-
+    -c default_transaction_read_only=on
+    -c statement_timeout=60s
+    -c idle_in_transaction_session_timeout=60s
+    -c lock_timeout=5s
+---
+kind: tool
+name: execute_sql
+type: postgres-execute-sql
+source: legidata
+description: >-
+  Exécute UNE instruction SQL en lecture seule sur la base Postgres de legidata (PostgreSQL 18) et
+  renvoie les lignes en JSON. Schémas : raw_an, raw_senat, raw_dila, raw_textes (sources telles
+  que publiées), meta (journal des imports, meta.import_run), staging et marts (modèles dbt ; marts
+  = ce que lit l'API). Toutes les lignes sont renvoyées : mettre TOUJOURS un LIMIT (100 par défaut)
+  et préférer des agrégats (count, group by) aux SELECT * sur les tables brutes, qui comptent des
+  millions de lignes. EXPLAIN est accepté. Délai maximal 60 s ; toute écriture est refusée.
+---
+kind: tool
+name: list_schemas
+type: postgres-list-schemas
+source: legidata
+---
+kind: tool
+name: list_tables
+type: postgres-list-tables
+source: legidata
+description: >-
+  Décrit les tables (colonnes, contraintes, index, commentaire) en JSON. Filtrer par une liste de
+  noms séparés par des virgules : sans filtre, toutes les tables de tous les schémas sont listées
+  (sortie longue).
+---
+kind: tool
+name: list_views
+type: postgres-list-views
+source: legidata
+---
+kind: tool
+name: list_indexes
+type: postgres-list-indexes
+source: legidata
+---
+kind: tool
+name: list_table_stats
+type: postgres-list-table-stats
+source: legidata
+---
+kind: tool
+name: list_active_queries
+type: postgres-list-active-queries
+source: legidata
+description: >-
+  Requêtes en cours (pg_stat_activity, state = active), la plus longue d'abord : pid, rôle,
+  application (legidata-pipeline, dbt, l'API…), durée, texte SQL. Utile pour voir où en est un
+  chargement ou un dbt build.
+---
+kind: tool
+name: database_overview
+type: postgres-database-overview
+source: legidata

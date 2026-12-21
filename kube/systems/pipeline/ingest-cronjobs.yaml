@@ -1,0 +1,233 @@
+# Ingestion brute : `legidata ingest <source>…` charge la dernière version archivée dans son
+# schéma raw_* (app/src/legidata/senat.py, an.py, dila.py) et journalise dans meta.import_run.
+# Lit le PVC legidata-archive en lecture seule ; une version déjà chargée n'est pas rechargée.
+#
+# Sortie réseau : DNS et Postgres seulement (ingest-networkpolicy.yaml).
+# Lancer à la main : kubectl -n legidata create job --from=cronjob/legidata-ingest-<senat|an|dila> ingest-<…>-manuel
+# Tout recharger : même Job avec `--mode full` (kubectl create job … --dry-run=client -o yaml, puis éditer args).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: legidata-ingest-senat
+  labels:
+    app.kubernetes.io/name: legidata-ingest
+    app.kubernetes.io/component: senat
+spec:
+  # après legidata-archive-senat (04:00, quelques minutes)
+  schedule: "0 5 * * *"
+  timeZone: Europe/Paris
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1 # un échec annule la transaction : le chargement précédent reste en place
+      ttlSecondsAfterFinished: 259200 # 3 j : purge aussi les Jobs « manuel » (create job --from)
+      activeDeadlineSeconds: 7200
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: legidata-ingest
+            app.kubernetes.io/component: senat
+        spec:
+          restartPolicy: Never
+          imagePullSecrets:
+            - name: ghcr-pull
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: ingest
+              image: ghcr.io/mathis-lab/legidata-pipeline # tag posé par kube/kustomization.yaml
+              args: [legidata, ingest, senat-dosleg, senat-ameli]
+              env:
+                - name: LEGIDATA_ARCHIVE_DIR
+                  value: /archive
+                # Rôle propriétaire `legidata` (Secret généré par CloudNativePG)
+                - name: LEGIDATA_DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: legidata-pg-app
+                      key: uri
+              volumeMounts:
+                - name: archive
+                  mountPath: /archive
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  memory: 512Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+          volumes:
+            - name: archive
+              persistentVolumeClaim:
+                claimName: legidata-archive
+                readOnly: true
+            - name: tmp
+              emptyDir: {}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: legidata-ingest-an
+  labels:
+    app.kubernetes.io/name: legidata-ingest
+    app.kubernetes.io/component: an
+spec:
+  # après legidata-archive-an (05:00, jusqu'à ~1 h quand les gros jeux changent) et
+  # legidata-archive-textes (06:00, quelques minutes une fois l'archive constituée) ; les pages
+  # de textes sont rechargées en entier à chaque passage (~5 000 pages, ~30 000 une fois les versions de loi archivées).
+  schedule: "30 7 * * *"
+  timeZone: Europe/Paris
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1 # un échec annule la transaction : le chargement précédent reste en place
+      ttlSecondsAfterFinished: 259200 # 3 j : purge aussi les Jobs « manuel » (create job --from)
+      activeDeadlineSeconds: 14400 # premier chargement : ~2 Go de zips, ~10 Go de XML
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: legidata-ingest
+            app.kubernetes.io/component: an
+        spec:
+          restartPolicy: Never
+          imagePullSecrets:
+            - name: ghcr-pull
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: ingest
+              image: ghcr.io/mathis-lab/legidata-pipeline # tag posé par kube/kustomization.yaml
+              args: [legidata, ingest, an, an-unitaires, textes-an, textes-senat]
+              env:
+                - name: LEGIDATA_ARCHIVE_DIR
+                  value: /archive
+                # Rôle propriétaire `legidata` (Secret généré par CloudNativePG)
+                - name: LEGIDATA_DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: legidata-pg-app
+                      key: uri
+              volumeMounts:
+                - name: archive
+                  mountPath: /archive
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  memory: 1Gi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+          volumes:
+            - name: archive
+              persistentVolumeClaim:
+                claimName: legidata-archive
+                readOnly: true
+            - name: tmp
+              emptyDir: {}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: legidata-ingest-dila
+  labels:
+    app.kubernetes.io/name: legidata-ingest
+    app.kubernetes.io/component: dila
+spec:
+  # après legidata-archive-dila (23:30) ; un delta par jour et par fonds
+  schedule: "0 2 * * *"
+  timeZone: Europe/Paris
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1 # un échec annule la transaction : le chargement précédent reste en place
+      ttlSecondsAfterFinished: 259200 # 3 j : purge aussi les Jobs « manuel » (create job --from)
+      activeDeadlineSeconds: 43200 # premier chargement : dumps globaux LEGI + JORF (des millions de fichiers)
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: legidata-ingest
+            app.kubernetes.io/component: dila
+        spec:
+          restartPolicy: Never
+          imagePullSecrets:
+            - name: ghcr-pull
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: ingest
+              image: ghcr.io/mathis-lab/legidata-pipeline # tag posé par kube/kustomization.yaml
+              args: [legidata, ingest, dila-dole, dila-legi, dila-jorf]
+              env:
+                - name: LEGIDATA_ARCHIVE_DIR
+                  value: /archive
+                # Rôle propriétaire `legidata` (Secret généré par CloudNativePG)
+                - name: LEGIDATA_DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: legidata-pg-app
+                      key: uri
+              volumeMounts:
+                - name: archive
+                  mountPath: /archive
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  memory: 512Mi
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+          volumes:
+            - name: archive
+              persistentVolumeClaim:
+                claimName: legidata-archive
+                readOnly: true
+            - name: tmp
+              emptyDir: {}
